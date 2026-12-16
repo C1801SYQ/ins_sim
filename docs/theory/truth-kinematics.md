@@ -12,6 +12,10 @@ pick in the GUI is the one this page builds.
     - The mission is assembled phase by phase in metres along North, East
       and Down from the start point. Its velocity is then smoothed, so every
       manoeuvre starts and ends over a few seconds.
+    - Each waypoint leg is the rhumb line, a line of constant heading, from
+      the end of the turn onto it to the waypoint. It is aimed from where
+      the truth's own integration puts the end of the turn, so it ends on
+      the waypoint.
     - The attitude follows the velocity: the nose points along the flight
       path, and every turn is coordinated. There is no angle of attack, no
       sideslip and no wind.
@@ -47,7 +51,7 @@ from the start point, in that point's North, East and Down axes:
 | `ground_roll` | Constant acceleration along the runway heading, up to the rotation speed |
 | `takeoff` | Pitch and speed ramp up together over a set time |
 | `climb` | Constant speed and flight-path angle, up to a target altitude |
-| `waypoint` | A coordinated turn to the waypoint's bearing at the departure's `nav_bank_angle_deg`, then a straight or climbing leg to it; optionally a loiter of whole circles at a set bank angle |
+| `waypoint` | A coordinated turn at the departure's `nav_bank_angle_deg` onto the [rhumb line to the waypoint](#waypoint-legs), then a straight or climbing leg along it; optionally a loiter of whole circles at a set bank angle |
 | `speed_ramp` | A linear change of speed, optionally to a Mach number at the standard-atmosphere temperature of the current altitude |
 
 A turn at speed \(v\) and bank angle \(\phi\) has radius
@@ -225,6 +229,150 @@ next sample to difference against, repeats the previous outputs.
     navigator's own first-order update, so the truth and the navigator
     agree exactly when the sensors are perfect.
 
+### Waypoint legs { #waypoint-legs }
+
+A waypoint phase turns onto a leg and then flies it at a constant heading
+\(\psi_{nb}\). The truth integrates that motion through the local radii of
+curvature (step 3 above), so a distance \(ds\) flown along the leg moves
+the position by
+
+$$
+dL_b = \frac{\cos\psi_{nb}}{R_N + h_b}\,ds,
+\qquad
+d\lambda_b = \frac{\sin\psi_{nb}}{(R_E + h_b)\cos L_b}\,ds .
+$$
+
+A path of constant heading is a **rhumb line** (a loxodrome). It crosses
+every meridian at the same angle; it is not the great circle, which is
+shorter, and on long legs the two part by about 11 km over 1,000 km. To end
+a leg on its waypoint, the builder needs the heading and length of the
+rhumb line from the leg's start to the waypoint, on the WGS-84 ellipsoid.
+
+**Heading.** Dividing the two equations gives
+\(d\lambda_b = \tan\psi_{nb}\,dq\), where on the ellipsoid surface
+(\(h_b = 0\)) \(q\) is the *isometric latitude*[^bennett]:
+
+$$
+dq = \frac{R_N}{R_E\cos L_b}\,dL_b,
+\qquad
+q(L_b) = \operatorname{artanh}(\sin L_b) - e\,\operatorname{artanh}(e\sin L_b).
+$$
+
+Longitude grows linearly with \(q\) along a rhumb line, so its heading is
+
+$$
+\psi_{nb} = \operatorname{atan2}\left(\Delta\lambda_b,\, \Delta q\right),
+$$
+
+with \(\Delta\lambda_b\) wrapped to \((-\pi, \pi]\) so the leg goes the
+shorter way round. A leg flown at height \(h_b\) has
+\(dq\) scaled by \((1 + h_b/R_N)/(1 + h_b/R_E)\). The factor changes very
+little along a leg, so it is taken at the mid-latitude. Leaving it out
+would put a leg at 15,000 ft about 0.5 m short in longitude per 120 km.
+
+**Length.** The northward part of the leg is the meridian arc between
+the two latitudes, at height \(h_b\):
+
+$$
+\Delta M = M(L_{b,2}) - M(L_{b,1}) + h_b\,\Delta L_b,
+\qquad
+s = \frac{\Delta M}{\cos\psi_{nb}} ,
+$$
+
+where \(M(L_b)\), the distance along the meridian from the equator, is
+Helmert's series in the third flattening \(n = f/(2 - f)\)[^karney]:
+
+$$
+M(L_b) = \frac{R_0}{1 + n}\Bigl[\bigl(1 + \tfrac{n^2}{4} + \tfrac{n^4}{64}\bigr)L_b
+- \tfrac{3}{2}\bigl(n - \tfrac{n^3}{8}\bigr)\sin 2L_b
++ \tfrac{15}{16}\bigl(n^2 - \tfrac{n^4}{4}\bigr)\sin 4L_b
+- \tfrac{35}{48}n^3\sin 6L_b
++ \tfrac{315}{512}n^4\sin 8L_b\Bigr],
+$$
+
+accurate to well under a millimetre. For a leg along a parallel,
+\(\cos\psi_{nb} = 0\) and the length is
+\(s = (R_E + h_b)\cos L_b\,|\Delta\lambda_b|\) instead. The code covers
+both cases with one formula, \(s = \sqrt{\Delta M^2 + (k\,\Delta\lambda_b)^2}\),
+where \(k = \Delta M/\Delta q\), or \((R_E + h_b)\cos L_b\) when
+\(\Delta q = 0\).
+
+A leg that climbs or descends changes \(h_b\) steadily along its length.
+The formulas then take the mean of the start and end heights, which is
+exact to first order because \(h_b\) changes linearly along the leg.
+
+=== "Equation"
+
+    $$
+    \psi_{nb} = \operatorname{atan2}\left(\Delta\lambda_b,\, \Delta q\right),
+    \qquad
+    s = \sqrt{\Delta M^2 + (k\,\Delta\lambda_b)^2},
+    \quad
+    k = \frac{\Delta M}{\Delta q}
+    $$
+
+=== "Code"
+
+    ```python
+    --8<-- "ins_sim/trajectory/kinematics.py:rhumb_line"
+    ```
+
+**Aiming from the end of the turn.** The leg starts where the turn onto it
+ends, and that point depends on the heading the turn turns to. The builder
+therefore tracks where the truth is, \((L_b, \lambda_b, h_b)\), with the
+same forward-Euler step as step 3. It then repeats three steps:
+
+1. Turn toward the current heading estimate \(\psi_j\).
+2. Find where the turn ends, by integrating its velocity.
+3. Take the rhumb-line heading \(\psi_{j+1}\) and length from there to
+   the waypoint.
+
+The first estimate is the rhumb line from the start of the turn. Moving the
+turn's end by a heading change \(\delta\psi\) shifts the end point by about
+\(R\,\delta\psi\) for a turn of radius \(R\). Seen from a waypoint \(s\)
+away, that turns the bearing by at most \(R\,\delta\psi / s\). So each
+pass shrinks the heading error by a factor of about \(R/s\), which is small
+once the waypoint is a few turn radii away. The builder stops when the
+heading changes by less than \(10^{-4}\)°, or after 20 passes.
+
+=== "Equation"
+
+    $$
+    \psi_{j+1} = \psi_\text{rhumb}\bigl(P_\text{exit}(\psi_j) \to P_\text{fix}\bigr),
+    \qquad
+    \left|\psi_{j+1} - \psi_j\right| \lesssim \frac{R}{s}\left|\psi_j - \psi_{j-1}\right|
+    $$
+
+=== "Code"
+
+    ```python
+    --8<-- "ins_sim/trajectory/kinematics.py:leg_aim"
+    ```
+
+Either way, the leg is flown on the rhumb line from where the turn
+actually ended, so it still ends on the waypoint. Two things can leave a
+small step between the heading the turn ended on and the leg's heading:
+
+- the turn ends on a whole sample, up to one step's worth of turning short
+  (about 0.2° at 0.1 s);
+- a waypoint inside about one turn radius has no exactly consistent
+  heading.
+
+The velocity smoothing turns that step into a short roll.
+
+**What is left.** Two effects keep the truth from passing exactly over the
+waypoint:
+
+- **The leg ends on a whole sample**, so it can stop up to one step's
+  distance short of the waypoint, or overshoot it by as much.
+- **The velocity smoothing rounds each corner.** At the end of a leg the
+  next turn starts, and the smoothing pulls the track a few metres inside
+  that corner.
+
+On the packaged mission at \(\tau_i\) = 0.1 s, the truth passes within
+8 m of every waypoint. The rhumb-line formulas match GeographicLib's
+rhumb-line solution to under a millimetre.
+
 ### Integrating IMU { #integrating-imu }
 
 The default outputs describe a vehicle that moves in jumps, one step at a
@@ -349,9 +497,8 @@ that residual.
       ten times smaller. The navigator undoes it exactly.
     - **Legs are rhumb lines.** A waypoint leg keeps a constant heading
       from the end of its turn to the fix, so it follows the WGS-84 rhumb
-      line, not the shorter great circle. Its heading and length come from
-      the rhumb-line formulas, at the leg's mean height, from where the
-      truth's own integration puts the end of the turn.
+      line, not the shorter great circle. See
+      [Waypoint legs](#waypoint-legs).
     - **Standard atmosphere.** Mach numbers are converted to speed with the
       ISA temperature at the current altitude. The departure altitude, given
       above mean sea level, is used as the ellipsoidal height.
@@ -393,3 +540,7 @@ and those are the Coriolis and transport terms of the specific force.
 [^groves]: [Groves (2013)](../reference/bibliography.md#groves2013), Chapter 2,
     for specific force and the kinematics of rotating frames, and Chapter 5
     for the navigation equations that the ideal outputs invert.
+[^bennett]: [Bennett (1996)](../reference/bibliography.md#bennett1996) for
+    rhumb lines on the ellipsoid and the isometric latitude.
+[^karney]: [Karney (2011)](../reference/bibliography.md#karney2011) for the
+    meridian arc as a series in the third flattening.

@@ -697,6 +697,7 @@ def _rhumb_line(lat1_deg, lon1_deg, lat2_deg, lon2_deg, h_b=0.0):
             heading in [0, 360) and the horizontal distance along the line.
             The line takes the shorter way around in longitude.
     """
+    # --8<-- [start:rhumb_line]
     L1, L2 = np.radians(lat1_deg), np.radians(lat2_deg)
     d_lambda = np.radians(lon2_deg - lon1_deg)
     d_lambda = (d_lambda + np.pi) % (2.0 * np.pi) - np.pi
@@ -715,6 +716,7 @@ def _rhumb_line(lat1_deg, lon1_deg, lat2_deg, lon2_deg, h_b=0.0):
         k = (R_E + h_b) * cos(L1)
     heading = float(np.degrees(np.arctan2(d_lambda, d_q)) % 360.0)
     return heading, float(np.hypot(d_M, k * d_lambda))
+    # --8<-- [end:rhumb_line]
 
 
 def _advance_geodetic(geo, vel, dt):
@@ -898,6 +900,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             R_nav = state["speed"] ** 2 / (g0 * np.tan(np.radians(nav_bank_deg)))
             if R_turn_global is None:
                 R_turn_global = R_nav
+            # --8<-- [start:leg_aim]
             bearing_deg, _ = _rhumb_line(
                 np.degrees(geo[0]), np.degrees(geo[1]), wp_lat, wp_lon,
                 0.5 * (geo[2] + wp_alt_m))
@@ -913,6 +916,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
                 bearing_deg = leg_bearing
                 if abs(change) < 1e-4:
                     break
+            # --8<-- [end:leg_aim]
             # The turn ends on a whole sample, up to one step short of the
             # heading it aimed for; the leg is flown on the rhumb line from
             # where it did end, and smoothing absorbs the small step.
