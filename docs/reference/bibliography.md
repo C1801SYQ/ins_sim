@@ -35,6 +35,14 @@ here is written fresh, and none is reproduced from the book.
     Geodetic System 1984: Its Definition and Relationships with Local
     Geodetic Systems*, NGA.STND.0036_1.0.0_WGS84, 2014.
 
+**Bennett (1996)** { #bennett1996 }
+:   G. G. Bennett, "Rhumb lines and spheroids," *Journal of Navigation*,
+    vol. 49, no. 1, pp. 97–101, 1996.
+
+**Karney (2011)** { #karney2011 }
+:   C. F. F. Karney, "Transverse Mercator with an accuracy of a few
+    nanometers," *Journal of Geodesy*, vol. 85, no. 8, pp. 475–485, 2011.
+
 ## Inertial sensor errors
 
 **IEEE Std 952** { #ieee952 }
