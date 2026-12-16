@@ -86,8 +86,8 @@ speed and flight-path angle, until it reaches the target altitude.
 
 Turns toward the fix at the departure's `nav_bank_angle_deg`, the shorter
 way round, then flies straight toward it, changing altitude at a constant
-angle. The bearing and distance to the fix are worked out before the
-turn, so the leg ends near the fix rather than on it: see
+angle. The leg is the rhumb line, a line of constant heading, from the
+end of the turn to the fix: see
 [How the simulator flies a plan](../guide/missions.md#how-the-simulator-flies-a-plan).
 
 | Key | Required | Unit | Meaning |

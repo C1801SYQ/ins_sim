@@ -37,7 +37,7 @@ _SCRIPT = textwrap.dedent("""
 
     w.iterations_spinbox.setValue(1000)
     w.dt_spinbox.setValue(0.01)
-    w.run_button.click()                         # about 58 GB: asked, declined
+    w.run_button.click()                         # about 56 GB: asked, declined
     report["large"] = {"asked": asked, "running": w.is_running(),
                        "result": w.last_result is not None}
     print("REPORT", json.dumps(report), flush=True)
@@ -55,9 +55,9 @@ def test_a_large_run_asks_first_and_can_be_declined():
     assert report["default"] == {"asked": [], "running": True}
 
     large = report["large"]
-    if report["total"] is None or 57.5e9 <= memory.CONFIRM_ABOVE * report["total"]:
-        pytest.skip("this computer has enough memory for a 58 GB run")
+    if report["total"] is None or 56.0e9 <= memory.CONFIRM_ABOVE * report["total"]:
+        pytest.skip("this computer has enough memory for a 56 GB run")
     [[needed, total]] = large["asked"]
-    assert needed / 1e9 == pytest.approx(57.5, rel=0.01)
+    assert needed / 1e9 == pytest.approx(56.0, rel=0.01)
     assert total == report["total"]
     assert large["running"] is False and large["result"] is False

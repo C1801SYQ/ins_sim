@@ -74,13 +74,10 @@ For the training flight it prints:
 --8<-- "docs/examples/mission_summary.txt"
 ```
 
-The aircraft passes right over the first waypoint, where its holding
-pattern starts, and within a kilometre of the last one. It misses the
-second by 3 km, for a reason the next section explains, and so passes it
-at 3,433 ft, still descending: its closest point to the waypoint comes
-before the end of the leg, which reaches 3,000 ft later. At the other two
-waypoints the altitudes are 30–40 ft high because of the 1 s time step;
-at 0.1 s they are within a few feet.
+The aircraft passes over every waypoint, to within about the distance it
+flies in one time step: 140 m at 280 kt and the script's 1 s step. The
+altitudes are 30–50 ft high for the same reason. At 0.1 s the track passes
+within 10 m of each waypoint and 20 ft of its altitude.
 
 ## How the simulator flies a plan
 
@@ -90,15 +87,12 @@ motion, rather than one that passes exactly through every point:
 - **Turns.** The aircraft turns onto each leg at the departure's
   `nav_bank_angle_deg`, in a coordinated turn: the bank angle follows from
   the speed and the turn rate, and there is no sideslip.
-- **Waypoints are approached, not hit.** The bearing and distance to a
-  waypoint are worked out from where the previous phase ended, before the
-  turn onto the leg. The turn moves the aircraft sideways, so after a large
-  turn the leg runs parallel to the planned one, offset by up to the turn's
-  diameter: about 9 km at 280 kt and 25° of bank. The leg is then flown at
-  a constant heading, which drifts from the great circle on long legs, by
-  about 11 km over 1,000 km. On the packaged mission the track passes 3.5
-  to 5.6 km from each waypoint. To pass closer, add an intermediate
-  waypoint so that the turn before the final leg is small.
+- **Legs end on their waypoints.** After the turn onto a leg, the
+  aircraft flies a constant heading from where the turn ended to the
+  waypoint: a rhumb line on the WGS-84 ellipsoid. A rhumb line is not the
+  shortest route; on long legs it bows away from the great circle, by
+  about 11 km over 1,000 km. The leg ends on a whole time step, so it can
+  stop short of the waypoint or pass it by up to one step's distance.
 - **Climbs and descents on a leg are steady.** A waypoint leg changes
   altitude at a constant angle, set by the leg's length. A short leg with a
   large altitude change therefore makes a steep climb or dive: a 3°

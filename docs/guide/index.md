@@ -159,7 +159,7 @@ for the common mistakes.
 
 A run keeps 15 numbers per sample for every trial, so its memory grows
 with trials × samples: the default run needs about 0.3 GB, but 1000 trials
-at a 0.01 s time step would need about 58 GB. Before a run whose results
+at a 0.01 s time step would need about 56 GB. Before a run whose results
 would need more than half of the computer's memory, **Run Simulation**
 says how much it needs and asks whether to go ahead; fewer trials or a
 larger time step need less.
