@@ -347,9 +347,11 @@ that residual.
       \(-v_h\dot\psi_{nb}^2\tau_i/2\). At \(\tau_i\) = 1 s that is about
       −0.1 m/s² in the loiters, as the example below prints; at 0.1 s it is
       ten times smaller. The navigator undoes it exactly.
-    - **Waypoints are approximate.** Bearings and distances to waypoints use
-      a spherical Earth, and legs are straight lines in the start point's
-      NED axes, so a distant waypoint is reached only approximately.
+    - **Legs are rhumb lines.** A waypoint leg keeps a constant heading
+      from the end of its turn to the fix, so it follows the WGS-84 rhumb
+      line, not the shorter great circle. Its heading and length come from
+      the rhumb-line formulas, at the leg's mean height, from where the
+      truth's own integration puts the end of the turn.
     - **Standard atmosphere.** Mach numbers are converted to speed with the
       ISA temperature at the current altitude. The departure altitude, given
       above mean sea level, is used as the ellipsoidal height.

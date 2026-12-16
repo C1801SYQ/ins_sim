@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation as Rot
 from ins_sim.trajectory.spline import NEDSplinePath
 from ins_sim.trajectory.kinematics import (
     TruthTrajectory, build_trajectory,
-    _ground_roll, _geodetic_bearing, _geodetic_distance,
+    _ground_roll, _meridian_arc, _rhumb_line, _advance_geodetic,
 )
 
 FIXTURE_YAML = os.path.join(os.path.dirname(__file__), "..", "fixtures", "tiny_phases.yaml")
@@ -235,15 +235,60 @@ def test_ground_roll_reaches_target_speed_and_distance():
     np.testing.assert_allclose(pos[:, 1], 0.0)
 
 
-def test_geodetic_bearing_known_directions():
-    assert _geodetic_bearing(0.0, 0.0, 1.0, 0.0) == pytest.approx(0.0, abs=1e-6)    # due north
-    assert _geodetic_bearing(0.0, 0.0, 0.0, 1.0) == pytest.approx(90.0, abs=1e-6)   # due east
+def test_meridian_arc_equator_to_pole():
+    # The WGS84 meridian quadrant, 10 001 965.729 m.
+    assert _meridian_arc(np.pi / 2) == pytest.approx(10_001_965.729, abs=1e-3)
 
 
-def test_geodetic_distance_one_degree_latitude():
-    # _geodetic_distance is a haversine on a sphere of radius WGS84_A (not
-    # the true ellipsoidal meridian arc), so the expected value is the
-    # spherical great-circle distance for 1 deg of arc at that radius.
-    from ins_sim.core.earth_model import WGS84_A
-    dist = _geodetic_distance(0.0, 0.0, 1.0, 0.0)
-    assert dist == pytest.approx(2 * np.pi * WGS84_A / 360.0, rel=1e-6)
+def test_rhumb_line_along_a_meridian_and_the_equator():
+    heading, dist = _rhumb_line(0.0, 0.0, 1.0, 0.0)
+    assert heading == pytest.approx(0.0, abs=1e-9)
+    assert dist == pytest.approx(110_574.389, abs=1e-3)    # 1 deg of meridian
+    heading, dist = _rhumb_line(0.0, 0.0, 0.0, 1.0)
+    assert heading == pytest.approx(90.0, abs=1e-9)
+    assert dist == pytest.approx(111_319.491, abs=1e-3)    # 1 deg of equator
+
+
+def test_rhumb_line_matches_geographiclib():
+    # GeographicLib's Rhumb.Inverse example, JFK to LHR.
+    heading, dist = _rhumb_line(40.6, -73.8, 51.6, -0.5)
+    assert heading == pytest.approx(77.768389710255676, abs=1e-9)
+    assert dist == pytest.approx(5_771_083.38332803, abs=1e-3)
+
+
+def test_rhumb_line_crosses_the_antimeridian_the_short_way():
+    heading, dist = _rhumb_line(10.0, 170.0, 10.0, -170.0)
+    assert heading == pytest.approx(90.0, abs=1e-9)
+    assert dist < 2.5e6
+
+
+@pytest.mark.parametrize("end", [(18.85, -66.80), (17.00, -66.50), (18.4949, -66.0)])
+def test_flying_the_rhumb_line_ends_on_the_fix(end):
+    # The truth's own integration, at the leg's heading and distance and
+    # at height, lands on the fix.
+    start, h_b, speed, dt = (18.4949, -67.1294), 4572.0, 130.0, 0.01
+    heading, dist = _rhumb_line(*start, *end, h_b=h_b)
+    n = int(round(dist / (speed * dt)))
+    v = speed * dist / (n * speed * dt)                    # end on a whole step
+    psi = np.radians(heading)
+    vel = np.tile([v * np.cos(psi), v * np.sin(psi), 0.0], (n + 1, 1))
+    L, lam, _ = _advance_geodetic((np.radians(start[0]), np.radians(start[1]), h_b), vel, dt)
+    assert np.degrees(L) == pytest.approx(end[0], abs=1e-6)        # about 0.1 m
+    assert np.degrees(lam) == pytest.approx(end[1], abs=1e-6)
+
+
+def test_packaged_mission_reaches_its_waypoints():
+    # Legs are aimed from the turn exit along the rhumb line, so the truth
+    # passes close to every fix; it missed them by kilometres when legs
+    # were measured from the turn start on a flat Earth.
+    from ins_sim.config import default_trajectory_path
+    from ins_sim.core.earth_model import wgs84_radii
+    path = default_trajectory_path()
+    truth = build_trajectory(str(path), tau_i=0.1).truth
+    phases = yaml.safe_load(path.read_text(encoding="utf-8"))["phases"]
+    for wp in (p for p in phases if p["type"] == "waypoint"):
+        L, lam = np.radians(wp["lat_deg"]), np.radians(wp["lon_deg"])
+        R_N, R_E = wgs84_radii(L)
+        north = (truth.L_b - L) * (R_N + truth.h_b)
+        east = (truth.lambda_b - lam) * (R_E + truth.h_b) * np.cos(L)
+        assert np.hypot(north, east).min() < 100.0, wp

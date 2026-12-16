@@ -7,6 +7,18 @@ version may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Waypoint legs reach their waypoints.** A leg's heading and length
+  were worked out from where the turn onto it began, on a flat Earth, so
+  the track passed kilometres from the fix: 3.5 to 5.6 km on the packaged
+  mission, and it ended 13 km from the last waypoint. A leg is now flown
+  from where the turn ends, on the WGS-84 rhumb line to the fix, and the
+  packaged mission passes within 10 m of every waypoint at the app's
+  0.1 s time step. Every result on the packaged mission changes: the
+  flight is 2 minutes shorter, and its errors differ accordingly.
+  ([#135])
+
 ## [0.5.0] - 2026-12-11
 
 Version 0.5.0 makes the app faster and easier to use. A default run
@@ -168,6 +180,7 @@ runs unchanged, and results differ from 0.4.0 only by rounding.
 [#42]: https://github.com/jorgieo/ins_sim/issues/42
 [#58]: https://github.com/jorgieo/ins_sim/issues/58
 [#124]: https://github.com/jorgieo/ins_sim/issues/124
+[#135]: https://github.com/jorgieo/ins_sim/issues/135
 
 ## [0.4.0] - 2026-11-23
 

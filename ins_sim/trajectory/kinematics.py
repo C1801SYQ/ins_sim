@@ -23,7 +23,7 @@ from scipy.spatial.transform import Rotation as Rot
 
 from ins_sim.config.checks import read_mission
 from ins_sim.core.earth_model import (
-    WGS84_A, WGS84_E2, wgs84_radii, earth_rate_n, transport_rate_n, normal_gravity,
+    WGS84_A, WGS84_E2, WGS84_F, wgs84_radii, earth_rate_n, transport_rate_n, normal_gravity,
 )
 from ins_sim.trajectory.spline import NEDSplinePath
 
@@ -642,62 +642,103 @@ def _speed_ramp(entry, hdg_deg, v_start, v_end, alt_ned, dur=20.0, dt=0.1):
     return pos, vel
 
 
-def _geodetic_bearing(lat1_deg, lon1_deg, lat2_deg, lon2_deg):
-    """Computes the forward azimuth from one geodetic point to another.
+def _meridian_arc(L_b):
+    """Distance along the WGS84 meridian from the equator to latitude L_b.
+
+    Helmert's series in the third flattening n, accurate to well under a
+    millimetre.
 
     Args:
-        lat1_deg: Latitude of point 1 [deg].
-        lon1_deg: Longitude of point 1 [deg].
-        lat2_deg: Latitude of point 2 [deg].
-        lon2_deg: Longitude of point 2 [deg].
+        L_b: Geodetic latitude [rad]; a float or an array.
 
     Returns:
-        float: Forward azimuth from point 1 to point 2 [deg], in
-            [0, 360).
+        float | numpy.ndarray: Meridian arc length [m], negative south of
+            the equator.
     """
-    lat1, lon1, lat2, lon2 = map(np.radians, [lat1_deg, lon1_deg, lat2_deg, lon2_deg])
-    dlon = lon2 - lon1
-    x = np.sin(dlon) * np.cos(lat2)
-    y = np.cos(lat1) * np.sin(lat2) - np.sin(lat1) * np.cos(lat2) * np.cos(dlon)
-    return float(np.degrees(np.arctan2(x, y)) % 360)
+    n = WGS84_F / (2.0 - WGS84_F)
+    n2 = n * n
+    return WGS84_A / (1.0 + n) * (
+        (1.0 + n2 / 4.0 + n2 * n2 / 64.0) * L_b
+        - 1.5 * (n - n2 * n / 8.0) * np.sin(2.0 * L_b)
+        + 15.0 / 16.0 * (n2 - n2 * n2 / 4.0) * np.sin(4.0 * L_b)
+        - 35.0 / 48.0 * n2 * n * np.sin(6.0 * L_b)
+        + 315.0 / 512.0 * n2 * n2 * np.sin(8.0 * L_b))
 
 
-def _geodetic_distance(lat1_deg, lon1_deg, lat2_deg, lon2_deg):
-    """Computes great-circle distance between two geodetic points via the Haversine formula.
+def _isometric_latitude(L_b):
+    """Isometric latitude of the WGS84 ellipsoid, q(L_b) [rad].
+
+    On a line of constant heading psi, the longitude changes as
+    d(lambda) = tan(psi)·dq.
+    """
+    e = sqrt(WGS84_E2)
+    sL = np.sin(L_b)
+    return np.arctanh(sL) - e * np.arctanh(e * sL)
+
+
+def _rhumb_line(lat1_deg, lon1_deg, lat2_deg, lon2_deg, h_b=0.0):
+    """Heading and distance of the WGS84 rhumb line from one point to another.
+
+    A rhumb line keeps a constant heading. It is the path the truth flies
+    on a straight or climbing leg, because `TruthTrajectory` integrates a
+    constant-heading NED velocity through the local radii of curvature.
+    The distance is measured at height h_b above the ellipsoid, as the
+    truth's integration does: on a leg that changes height, pass the mean.
 
     Args:
-        lat1_deg: Latitude of point 1 [deg].
-        lon1_deg: Longitude of point 1 [deg].
-        lat2_deg: Latitude of point 2 [deg].
-        lon2_deg: Longitude of point 2 [deg].
+        lat1_deg: Latitude of the start [deg].
+        lon1_deg: Longitude of the start [deg].
+        lat2_deg: Latitude of the end [deg].
+        lon2_deg: Longitude of the end [deg].
+        h_b: Geodetic height the leg is flown at [m]. Defaults to 0.0.
 
     Returns:
-        float: Great-circle distance [m], using the WGS-84 semi-major
-            axis as the sphere radius.
+        tuple[float, float]: (heading_deg, distance_m), the constant true
+            heading in [0, 360) and the horizontal distance along the line.
+            The line takes the shorter way around in longitude.
     """
-    lat1, lon1, lat2, lon2 = map(np.radians, [lat1_deg, lon1_deg, lat2_deg, lon2_deg])
-    dlat = lat2 - lat1; dlon = lon2 - lon1
-    a = np.sin(dlat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2) ** 2
-    return 2.0 * WGS84_A * np.arcsin(np.sqrt(a))
+    L1, L2 = np.radians(lat1_deg), np.radians(lat2_deg)
+    d_lambda = np.radians(lon2_deg - lon1_deg)
+    d_lambda = (d_lambda + np.pi) % (2.0 * np.pi) - np.pi
+    d_L = L2 - L1
+    # At height h_b, d(lambda) = tan(psi)·(R_N + h)/((R_E + h)·cos L)·dL:
+    # the isometric latitude scaled by (1 + h/R_N)/(1 + h/R_E), taken at
+    # the mid-latitude since it barely changes along a leg.
+    R_N, R_E = _radii(0.5 * (L1 + L2))
+    d_q = ((_isometric_latitude(L2) - _isometric_latitude(L1))
+           * (1.0 + h_b / R_N) / (1.0 + h_b / R_E))
+    d_M = _meridian_arc(L2) - _meridian_arc(L1) + h_b * d_L   # north distance
+    if abs(d_q) > 1e-12:
+        k = d_M / d_q
+    else:
+        # A line along a parallel: k = dM/dq = (R_E + h)·cos L.
+        k = (R_E + h_b) * cos(L1)
+    heading = float(np.degrees(np.arctan2(d_lambda, d_q)) % 360.0)
+    return heading, float(np.hypot(d_M, k * d_lambda))
 
 
-def _approx_geodetic(pos_ned, lat0_deg, lon0_deg, alt0_msl):
-    """Converts a flat-Earth NED offset to an approximate geodetic position.
+def _advance_geodetic(geo, vel, dt):
+    """Moves a geodetic position along a segment, as `TruthTrajectory` does.
+
+    Integrates the segment's NED velocity through the local radii with
+    the forward-Euler step of the truth, so the result is where the
+    truth will be at the segment's last sample.
 
     Args:
-        pos_ned: NED offset from the reference point, shape (3,) [m].
-        lat0_deg: Reference latitude [deg].
-        lon0_deg: Reference longitude [deg].
-        alt0_msl: Reference altitude [m MSL].
+        geo: (L_b, lambda_b, h_b) at the segment's first sample [rad, rad, m].
+        vel: The segment's NED velocity, shape (N, 3) [m/s].
+        dt: Sample interval [s].
 
     Returns:
-        tuple[float, float, float]: (lat_deg, lon_deg, alt_msl_m),
-            approximate geodetic position.
+        tuple[float, float, float]: (L_b, lambda_b, h_b) at the last sample.
     """
-    lat = lat0_deg + np.degrees(pos_ned[0] / WGS84_A)
-    lon = lon0_deg + np.degrees(pos_ned[1] / (WGS84_A * np.cos(np.radians(lat0_deg))))
-    alt = alt0_msl - pos_ned[2]
-    return lat, lon, alt
+    L, lam, h = geo
+    for v_N, v_E, v_D in vel[:-1].tolist():
+        R_N, R_E = _radii(L)
+        L, lam, h = (L + v_N / (R_N + h) * dt,
+                     lam + v_E / ((R_E + h) * cos(L)) * dt,
+                     h - v_D * dt)
+    return L, lam, h
 
 
 # =========================================================================
@@ -758,7 +799,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
         >>> from ins_sim.trajectory.kinematics import build_trajectory
         >>> truth, v_sprint, R_turn = build_trajectory(str(default_trajectory_path()), tau_i=5.0)
         >>> round(float(truth.t[-1]) / 60)          # minutes of flight
-        79
+        78
     """
     cfg = read_mission(yaml_path, need_dt=tau_i is None)
 
@@ -800,6 +841,9 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
         "alt_ned":  0.0,
         "pos_last": None,
     }
+    # Where the truth is, (L_b, lambda_b, h_b), at the end of the phases
+    # built so far: legs are aimed from here, not from the flat NED offset.
+    geo = (np.radians(lat0_deg), np.radians(lon0_deg), alt0_msl)
 
     segs_pos = []
     segs_vel = []
@@ -847,18 +891,32 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
                         if "speed_kt" in phase else state["speed"])
             wp_alt_ned = -(wp_alt_m - alt0_msl)
 
-            curr_lat, curr_lon, _ = _approx_geodetic(
-                state["pos_last"], lat0_deg, lon0_deg, alt0_msl)
-            bearing_deg = _geodetic_bearing(curr_lat, curr_lon, wp_lat, wp_lon)
-            dist_h_m    = _geodetic_distance(curr_lat, curr_lon, wp_lat, wp_lon)
-
-            # Turn to waypoint bearing
+            # Turn onto the leg, then fly the rhumb line from the turn exit
+            # to the fix. Where the turn ends depends on the heading it
+            # turns to, so the heading is refined until the rhumb line
+            # from the exit points the way the turn ended up.
             R_nav = state["speed"] ** 2 / (g0 * np.tan(np.radians(nav_bank_deg)))
             if R_turn_global is None:
                 R_turn_global = R_nav
-            pos_t, vel_t, exit_hdg = _turn(
-                state["pos_last"], state["hdg_deg"], bearing_deg,
-                state["speed"], state["alt_ned"], R_nav, tau_i)
+            bearing_deg, _ = _rhumb_line(
+                np.degrees(geo[0]), np.degrees(geo[1]), wp_lat, wp_lon,
+                0.5 * (geo[2] + wp_alt_m))
+            for _ in range(20):
+                pos_t, vel_t, _ = _turn(
+                    state["pos_last"], state["hdg_deg"], bearing_deg,
+                    state["speed"], state["alt_ned"], R_nav, tau_i)
+                L_x, lambda_x, h_x = _advance_geodetic(geo, vel_t, tau_i)
+                leg_bearing, dist_h_m = _rhumb_line(
+                    np.degrees(L_x), np.degrees(lambda_x), wp_lat, wp_lon,
+                    0.5 * (h_x + wp_alt_m))
+                change = (leg_bearing - bearing_deg + 180.0) % 360.0 - 180.0
+                bearing_deg = leg_bearing
+                if abs(change) < 1e-4:
+                    break
+            # The turn ends on a whole sample, up to one step short of the
+            # heading it aimed for; the leg is flown on the rhumb line from
+            # where it did end, and smoothing absorbs the small step.
+            exit_hdg = bearing_deg
             state["hdg_deg"] = exit_hdg
 
             # Fly to waypoint (with altitude change if needed)
@@ -920,6 +978,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             segs_pos.append(pos[1:])
             segs_vel.append(vel[1:])
         state["pos_last"] = pos[-1]
+        geo = _advance_geodetic(geo, vel, tau_i)
 
     all_pos = np.vstack(segs_pos)
     all_vel = np.vstack(segs_vel)
