@@ -262,6 +262,15 @@ def test_rhumb_line_crosses_the_antimeridian_the_short_way():
     assert dist < 2.5e6
 
 
+@pytest.mark.parametrize("d_lat", [1e-11, 1e-9, 1e-7, 5.7e-5, 5.8e-5])
+def test_rhumb_line_length_is_smooth_near_a_parallel(d_lat):
+    # Nearly along a parallel, the meridian-arc and isometric-latitude
+    # differences cancel; the length must still change smoothly.
+    _, along = _rhumb_line(18.5, -67.0, 18.5, -66.0, h_b=1500.0)
+    _, nearly = _rhumb_line(18.5, -67.0, 18.5 + d_lat, -66.0, h_b=1500.0)
+    assert nearly == pytest.approx(along, abs=0.03)
+
+
 @pytest.mark.parametrize("end", [(18.85, -66.80), (17.00, -66.50), (18.4949, -66.0)])
 def test_flying_the_rhumb_line_ends_on_the_fix(end):
     # The truth's own integration, at the leg's heading and distance and
@@ -292,3 +301,29 @@ def test_packaged_mission_reaches_its_waypoints():
         north = (truth.L_b - L) * (R_N + truth.h_b)
         east = (truth.lambda_b - lam) * (R_E + truth.h_b) * np.cos(L)
         assert np.hypot(north, east).min() < 100.0, wp
+
+
+@pytest.mark.parametrize("back_lat", [18.0, 17.973, 18.027])
+def test_a_course_reversal_turns_one_way_at_the_set_bank(tmp_path, back_lat):
+    # A waypoint behind the aircraft needs a turn of about 180°. Re-choosing
+    # the shorter way round on each refinement used to flip it from side to
+    # side and leave a heading step, which showed as a roll spike.
+    mission = tmp_path / "reversal.yaml"
+    mission.write_text(f"""name: reversal
+departure: {{lat_deg: 18.0, lon_deg: -67.0, alt_ft: 0.0, nav_bank_angle_deg: 25.0}}
+simulation_time: {{dt_s: 0.1}}
+phases:
+  - {{type: ground_roll, heading_deg: 90.0, run_length_m: 1500.0, speed_final_kt: 150.0}}
+  - {{type: takeoff, heading_deg: 90.0, pitch_deg: 5.0, speed_kt: 250.0, duration_s: 10.0}}
+  - {{type: climb, pitch_deg: 5.0, speed_kt: 250.0, to_altitude_ft: 5000.0}}
+  - {{type: waypoint, lat_deg: 18.0, lon_deg: -66.5, alt_ft: 5000.0}}
+  - {{type: waypoint, lat_deg: {back_lat}, lon_deg: -67.0, alt_ft: 5000.0}}
+""", encoding="utf-8")
+    truth = build_trajectory(str(mission)).truth
+    assert np.degrees(np.abs(truth.euler_nb[:, 0])).max() < 25.5
+    L, lam = np.radians(back_lat), np.radians(-67.0)
+    from ins_sim.core.earth_model import wgs84_radii
+    R_N, R_E = wgs84_radii(L)
+    miss = np.hypot((truth.L_b - L) * (R_N + truth.h_b),
+                    (truth.lambda_b - lam) * (R_E + truth.h_b) * np.cos(L))
+    assert miss.min() < 100.0
