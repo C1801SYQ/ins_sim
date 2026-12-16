@@ -294,8 +294,10 @@ accurate to well under a millimetre. For a leg along a parallel,
 \(\cos\psi_{nb} = 0\) and the length is
 \(s = (R_E + h_b)\cos L_b\,|\Delta\lambda_b|\) instead. The code covers
 both cases with one formula, \(s = \sqrt{\Delta M^2 + (k\,\Delta\lambda_b)^2}\),
-where \(k = \Delta M/\Delta q\), or \((R_E + h_b)\cos L_b\) when
-\(\Delta q = 0\).
+where \(k = \Delta M/\Delta q\). Within \(10^{-6}\) rad of a parallel, those
+two differences would lose most of their digits to cancellation, so
+\(k\) is taken as its limit there, \((R_E + h_b)\cos L_b\) at the
+mid-latitude.
 
 A leg that climbs or descends changes \(h_b\) steadily along its length.
 The formulas then take the mean of the start and end heights, which is
@@ -327,7 +329,11 @@ same forward-Euler step as step 3. It then repeats three steps:
 3. Take the rhumb-line heading \(\psi_{j+1}\) and length from there to
    the waypoint.
 
-The first estimate is the rhumb line from the start of the turn. Moving the
+The first estimate is the rhumb line from the start of the turn. It also
+fixes which way the aircraft turns, the shorter way round. After that the
+builder refines the turn's angle, not the heading itself, so the angle can
+go past 180° when it needs to. Choosing the shorter way again on each pass
+would flip a turn of nearly 180° from one side to the other. Moving the
 turn's end by a heading change \(\delta\psi\) shifts the end point by about
 \(R\,\delta\psi\) for a turn of radius \(R\). Seen from a waypoint \(s\)
 away, that turns the bearing by at most \(R\,\delta\psi / s\). So each

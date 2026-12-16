@@ -469,11 +469,12 @@ def _straight(entry, hdg_deg, dist_m, speed, dt):
     return pos, vel
 
 
-def _turn(entry, hdg_start_deg, hdg_end_deg, speed, alt_ned, R_turn, dt):
+def _turn(entry, hdg_start_deg, hdg_end_deg, speed, alt_ned, R_turn, dt,
+          delta_deg=None):
     """Generates a coordinated, constant-altitude horizontal turn.
 
     Direction is chosen as the shortest arc from hdg_start_deg to
-    hdg_end_deg.
+    hdg_end_deg, unless delta_deg gives the turn explicitly.
 
     Args:
         entry: Entry NED position, shape (3,) [m].
@@ -483,6 +484,9 @@ def _turn(entry, hdg_start_deg, hdg_end_deg, speed, alt_ned, R_turn, dt):
         alt_ned: Constant NED Down coordinate during the turn [m].
         R_turn: Turn radius [m].
         dt: Sample interval [s].
+        delta_deg: Signed heading change [deg], positive to the right,
+            which may exceed 180° in either direction. When given,
+            hdg_end_deg is ignored. Defaults to None.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray, float]: (pos, vel,
@@ -491,8 +495,11 @@ def _turn(entry, hdg_start_deg, hdg_end_deg, speed, alt_ned, R_turn, dt):
     """
     turn_rate = speed / R_turn
     hdg0  = np.deg2rad(hdg_start_deg)
-    delta = np.deg2rad(hdg_end_deg) - hdg0
-    delta = (delta + np.pi) % (2 * np.pi) - np.pi   # wrap to (−π, π]
+    if delta_deg is None:
+        delta = np.deg2rad(hdg_end_deg) - hdg0
+        delta = (delta + np.pi) % (2 * np.pi) - np.pi   # wrap to (−π, π]
+    else:
+        delta = np.deg2rad(delta_deg)
     sign  = float(np.sign(delta)) if delta != 0.0 else 1.0
     N     = max(2, int(abs(delta) / turn_rate / dt) + 1)
     t_    = np.arange(N) * dt
@@ -709,11 +716,13 @@ def _rhumb_line(lat1_deg, lon1_deg, lat2_deg, lon2_deg, h_b=0.0):
     d_q = ((_isometric_latitude(L2) - _isometric_latitude(L1))
            * (1.0 + h_b / R_N) / (1.0 + h_b / R_E))
     d_M = _meridian_arc(L2) - _meridian_arc(L1) + h_b * d_L   # north distance
-    if abs(d_q) > 1e-12:
+    if abs(d_L) > 1e-6:
         k = d_M / d_q
     else:
-        # A line along a parallel: k = dM/dq = (R_E + h)·cos L.
-        k = (R_E + h_b) * cos(L1)
+        # Along or near a parallel, d_M / d_q loses its digits to
+        # cancellation; use the derivative at the mid-latitude,
+        # k = dM/dq = (R_E + h)·cos L, good to about d_L².
+        k = (R_E + h_b) * cos(0.5 * (L1 + L2))
     heading = float(np.degrees(np.arctan2(d_lambda, d_q)) % 360.0)
     return heading, float(np.hypot(d_M, k * d_lambda))
     # --8<-- [end:rhumb_line]
@@ -896,7 +905,10 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             # Turn onto the leg, then fly the rhumb line from the turn exit
             # to the fix. Where the turn ends depends on the heading it
             # turns to, so the heading is refined until the rhumb line
-            # from the exit points the way the turn ended up.
+            # from the exit points the way the turn ended up. The turn's
+            # direction is set by the first estimate and its angle refined
+            # continuously, past 180° if need be: re-choosing the shorter
+            # way each pass would flip a near-reversal from side to side.
             R_nav = state["speed"] ** 2 / (g0 * np.tan(np.radians(nav_bank_deg)))
             if R_turn_global is None:
                 R_turn_global = R_nav
@@ -904,16 +916,18 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             bearing_deg, _ = _rhumb_line(
                 np.degrees(geo[0]), np.degrees(geo[1]), wp_lat, wp_lon,
                 0.5 * (geo[2] + wp_alt_m))
+            turn_deg = (bearing_deg - state["hdg_deg"] + 180.0) % 360.0 - 180.0
             for _ in range(20):
                 pos_t, vel_t, _ = _turn(
-                    state["pos_last"], state["hdg_deg"], bearing_deg,
-                    state["speed"], state["alt_ned"], R_nav, tau_i)
+                    state["pos_last"], state["hdg_deg"], None,
+                    state["speed"], state["alt_ned"], R_nav, tau_i,
+                    delta_deg=turn_deg)
                 L_x, lambda_x, h_x = _advance_geodetic(geo, vel_t, tau_i)
-                leg_bearing, dist_h_m = _rhumb_line(
+                bearing_deg, dist_h_m = _rhumb_line(
                     np.degrees(L_x), np.degrees(lambda_x), wp_lat, wp_lon,
                     0.5 * (h_x + wp_alt_m))
-                change = (leg_bearing - bearing_deg + 180.0) % 360.0 - 180.0
-                bearing_deg = leg_bearing
+                change = (bearing_deg - state["hdg_deg"] - turn_deg + 180.0) % 360.0 - 180.0
+                turn_deg += change
                 if abs(change) < 1e-4:
                     break
             # --8<-- [end:leg_aim]
