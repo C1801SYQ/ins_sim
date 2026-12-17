@@ -1829,6 +1829,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1866,7 +1883,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -1955,7 +1972,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -2116,6 +2133,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Unreleased">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2153,7 +2187,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -2242,7 +2276,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -2350,6 +2384,18 @@
 numbers <a href="https://semver.org/">Semantic Versioning</a>: before 1.0, a new minor
 version may change the API.</p>
 <h2 id="unreleased"><a href="https://github.com/jorgieo/ins_sim/compare/v0.5.0...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Waypoint legs reach their waypoints.</strong> A leg's heading and length
+  were worked out from where the turn onto it began, on a flat Earth, so
+  the track passed kilometres from the fix: 3.5 to 5.6 km on the packaged
+  mission, and it ended 13 km from the last waypoint. A leg is now flown
+  from where the turn ends, on the <abbr title="World Geodetic System 1984: the reference ellipsoid, Earth rotation rate and gravity model used by ins_sim.">WGS-84</abbr> rhumb line to the fix, and the
+  packaged mission passes within 10 m of every waypoint at the app's
+  0.1 s time step. Every result on the packaged mission changes: the
+  flight is 2 minutes shorter, and its errors differ accordingly.
+  (<a href="https://github.com/jorgieo/ins_sim/issues/135">#135</a>)</li>
+</ul>
 <h2 id="050-2026-12-11"><a href="https://github.com/jorgieo/ins_sim/compare/v0.4.0...v0.5.0">0.5.0</a> - 2026-12-11<a class="headerlink" href="#050-2026-12-11" title="Permanent link">&para;</a></h2>
 <p>Version 0.5.0 makes the app faster and easier to use. A default run
 takes about 35 s instead of about 10 minutes: the navigator is about ten
@@ -2461,7 +2507,7 @@ runs unchanged, and results differ from 0.4.0 only by rounding.</p>
   instead of starting a new one. The <abbr title="Circular error probable: the radius of the circle, centred on the true position, that contains 50% of horizontal position errors.">CEP</abbr> tab draws its runs with WebGL.
   (<a href="https://github.com/jorgieo/ins_sim/issues/16">#16</a>)</li>
 </ul>
-<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>The app no longer fills the temp folder with plot pages.</strong> Each
   session wrote its plots and a 4.5 MB copy of plotly.js to a new temp
@@ -2593,7 +2639,7 @@ guide lists every change.</p>
   <code>attitude_error</code>, <code>velocity_error</code> and <code>position_error</code>.</li>
 <li>Runnable examples in the docstrings.</li>
 </ul>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Missions can descend. A waypoint leg to a lower altitude used to stay
   level, and a <code>climb</code> phase to a lower altitude climbed.</li>

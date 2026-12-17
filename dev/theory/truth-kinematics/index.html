@@ -1133,6 +1133,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#waypoint-legs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Waypoint legs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#integrating-imu" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2075,6 +2086,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#waypoint-legs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Waypoint legs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#integrating-imu" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2168,6 +2190,10 @@ pick in the GUI is the one this page builds.</p>
 <li>The mission is assembled phase by phase in metres along North, East
   and Down from the start point. Its velocity is then smoothed, so every
   manoeuvre starts and ends over a few seconds.</li>
+<li>Each waypoint leg is the rhumb line, a line of constant heading, from
+  the end of the turn onto it to the waypoint. It is aimed from where
+  the truth's own integration puts the end of the turn, so it ends on
+  the waypoint.</li>
 <li>The attitude follows the velocity: the nose points along the flight
   path, and every turn is coordinated. There is no angle of attack, no
   sideslip and no wind.</li>
@@ -2216,7 +2242,7 @@ from the start point, in that point's North, East and Down axes:</p>
 </tr>
 <tr>
 <td><code>waypoint</code></td>
-<td>A coordinated turn to the waypoint's bearing at the departure's <code>nav_bank_angle_deg</code>, then a straight or climbing leg to it; optionally a loiter of whole circles at a set bank angle</td>
+<td>A coordinated turn at the departure's <code>nav_bank_angle_deg</code> onto the <a href="#waypoint-legs">rhumb line to the waypoint</a>, then a straight or climbing leg along it; optionally a loiter of whole circles at a set bank angle</td>
 </tr>
 <tr>
 <td><code>speed_ramp</code></td>
@@ -2402,6 +2428,175 @@ What is specific to ins_sim is that they are discretized to invert the
 navigator's own first-order update, so the truth and the navigator
 agree exactly when the sensors are perfect.</p>
 </div>
+<h3 id="waypoint-legs">Waypoint legs<a class="headerlink" href="#waypoint-legs" title="Permanent link">&para;</a></h3>
+<p>A waypoint phase turns onto a leg and then flies it at a constant heading
+<span class="arithmatex">\(\psi_{nb}\)</span>. The truth integrates that motion through the local radii of
+curvature (step 3 above), so a distance <span class="arithmatex">\(ds\)</span> flown along the leg moves
+the position by</p>
+<div class="arithmatex">\[
+dL_b = \frac{\cos\psi_{nb}}{R_N + h_b}\,ds,
+\qquad
+d\lambda_b = \frac{\sin\psi_{nb}}{(R_E + h_b)\cos L_b}\,ds .
+\]</div>
+<p>A path of constant heading is a <strong>rhumb line</strong> (a loxodrome). It crosses
+every meridian at the same angle; it is not the great circle, which is
+shorter, and on long legs the two part by about 11 km over 1,000 km. To end
+a leg on its waypoint, the builder needs the heading and length of the
+rhumb line from the leg's start to the waypoint, on the <abbr title="World Geodetic System 1984: the reference ellipsoid, Earth rotation rate and gravity model used by ins_sim.">WGS-84</abbr> ellipsoid.</p>
+<p><strong>Heading.</strong> Dividing the two equations gives
+<span class="arithmatex">\(d\lambda_b = \tan\psi_{nb}\,dq\)</span>, where on the ellipsoid surface
+(<span class="arithmatex">\(h_b = 0\)</span>) <span class="arithmatex">\(q\)</span> is the <em>isometric latitude</em><sup id="fnref:bennett"><a class="footnote-ref" href="#fn:bennett">2</a></sup>:</p>
+<div class="arithmatex">\[
+dq = \frac{R_N}{R_E\cos L_b}\,dL_b,
+\qquad
+q(L_b) = \operatorname{artanh}(\sin L_b) - e\,\operatorname{artanh}(e\sin L_b).
+\]</div>
+<p>Longitude grows linearly with <span class="arithmatex">\(q\)</span> along a rhumb line, so its heading is</p>
+<div class="arithmatex">\[
+\psi_{nb} = \operatorname{atan2}\left(\Delta\lambda_b,\, \Delta q\right),
+\]</div>
+<p>with <span class="arithmatex">\(\Delta\lambda_b\)</span> wrapped to <span class="arithmatex">\((-\pi, \pi]\)</span> so the leg goes the
+shorter way round. A leg flown at height <span class="arithmatex">\(h_b\)</span> has
+<span class="arithmatex">\(dq\)</span> scaled by <span class="arithmatex">\((1 + h_b/R_N)/(1 + h_b/R_E)\)</span>. The factor changes very
+little along a leg, so it is taken at the mid-latitude. Leaving it out
+would put a leg at 15,000 ft about 0.5 m short in longitude per 120 km.</p>
+<p><strong>Length.</strong> The northward part of the leg is the meridian arc between
+the two latitudes, at height <span class="arithmatex">\(h_b\)</span>:</p>
+<div class="arithmatex">\[
+\Delta M = M(L_{b,2}) - M(L_{b,1}) + h_b\,\Delta L_b,
+\qquad
+s = \frac{\Delta M}{\cos\psi_{nb}} ,
+\]</div>
+<p>where <span class="arithmatex">\(M(L_b)\)</span>, the distance along the meridian from the equator, is
+Helmert's series in the third flattening <span class="arithmatex">\(n = f/(2 - f)\)</span><sup id="fnref:karney"><a class="footnote-ref" href="#fn:karney">3</a></sup>:</p>
+<div class="arithmatex">\[
+M(L_b) = \frac{R_0}{1 + n}\Bigl[\bigl(1 + \tfrac{n^2}{4} + \tfrac{n^4}{64}\bigr)L_b
+- \tfrac{3}{2}\bigl(n - \tfrac{n^3}{8}\bigr)\sin 2L_b
++ \tfrac{15}{16}\bigl(n^2 - \tfrac{n^4}{4}\bigr)\sin 4L_b
+- \tfrac{35}{48}n^3\sin 6L_b
++ \tfrac{315}{512}n^4\sin 8L_b\Bigr],
+\]</div>
+<p>accurate to well under a millimetre. For a leg along a parallel,
+<span class="arithmatex">\(\cos\psi_{nb} = 0\)</span> and the length is
+<span class="arithmatex">\(s = (R_E + h_b)\cos L_b\,|\Delta\lambda_b|\)</span> instead. The code covers
+both cases with one formula, <span class="arithmatex">\(s = \sqrt{\Delta M^2 + (k\,\Delta\lambda_b)^2}\)</span>,
+where <span class="arithmatex">\(k = \Delta M/\Delta q\)</span>. Within <span class="arithmatex">\(10^{-6}\)</span> rad of a parallel, those
+two differences would lose most of their digits to cancellation, so
+<span class="arithmatex">\(k\)</span> is taken as its limit there, <span class="arithmatex">\((R_E + h_b)\cos L_b\)</span> at the
+mid-latitude.</p>
+<p>A leg that climbs or descends changes <span class="arithmatex">\(h_b\)</span> steadily along its length.
+The formulas then take the mean of the start and end heights, which is
+exact to first order because <span class="arithmatex">\(h_b\)</span> changes linearly along the leg.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="6:2"><input checked="checked" id="__tabbed_6_1" name="__tabbed_6" type="radio" /><input id="__tabbed_6_2" name="__tabbed_6" type="radio" /><div class="tabbed-labels"><label for="__tabbed_6_1">Equation</label><label for="__tabbed_6_2">Code</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<div class="arithmatex">\[
+\psi_{nb} = \operatorname{atan2}\left(\Delta\lambda_b,\, \Delta q\right),
+\qquad
+s = \sqrt{\Delta M^2 + (k\,\Delta\lambda_b)^2},
+\quad
+k = \frac{\Delta M}{\Delta q}
+\]</div>
+</div>
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><span class="n">L1</span><span class="p">,</span> <span class="n">L2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">lat1_deg</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">lat2_deg</span><span class="p">)</span>
+<span class="n">d_lambda</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">lon2_deg</span> <span class="o">-</span> <span class="n">lon1_deg</span><span class="p">)</span>
+<span class="n">d_lambda</span> <span class="o">=</span> <span class="p">(</span><span class="n">d_lambda</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">%</span> <span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span>
+<span class="n">d_L</span> <span class="o">=</span> <span class="n">L2</span> <span class="o">-</span> <span class="n">L1</span>
+<span class="c1"># At height h_b, d(lambda) = tan(psi)·(R_N + h)/((R_E + h)·cos L)·dL:</span>
+<span class="c1"># the isometric latitude scaled by (1 + h/R_N)/(1 + h/R_E), taken at</span>
+<span class="c1"># the mid-latitude since it barely changes along a leg.</span>
+<span class="n">R_N</span><span class="p">,</span> <span class="n">R_E</span> <span class="o">=</span> <span class="n">_radii</span><span class="p">(</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">L1</span> <span class="o">+</span> <span class="n">L2</span><span class="p">))</span>
+<span class="n">d_q</span> <span class="o">=</span> <span class="p">((</span><span class="n">_isometric_latitude</span><span class="p">(</span><span class="n">L2</span><span class="p">)</span> <span class="o">-</span> <span class="n">_isometric_latitude</span><span class="p">(</span><span class="n">L1</span><span class="p">))</span>
+       <span class="o">*</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">h_b</span> <span class="o">/</span> <span class="n">R_N</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">h_b</span> <span class="o">/</span> <span class="n">R_E</span><span class="p">))</span>
+<span class="n">d_M</span> <span class="o">=</span> <span class="n">_meridian_arc</span><span class="p">(</span><span class="n">L2</span><span class="p">)</span> <span class="o">-</span> <span class="n">_meridian_arc</span><span class="p">(</span><span class="n">L1</span><span class="p">)</span> <span class="o">+</span> <span class="n">h_b</span> <span class="o">*</span> <span class="n">d_L</span>   <span class="c1"># north distance</span>
+<span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">d_L</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">1e-6</span><span class="p">:</span>
+    <span class="n">k</span> <span class="o">=</span> <span class="n">d_M</span> <span class="o">/</span> <span class="n">d_q</span>
+<span class="k">else</span><span class="p">:</span>
+    <span class="c1"># Along or near a parallel, d_M / d_q loses its digits to</span>
+    <span class="c1"># cancellation; use the derivative at the mid-latitude,</span>
+    <span class="c1"># k = dM/dq = (R_E + h)·cos L, good to about d_L².</span>
+    <span class="n">k</span> <span class="o">=</span> <span class="p">(</span><span class="n">R_E</span> <span class="o">+</span> <span class="n">h_b</span><span class="p">)</span> <span class="o">*</span> <span class="n">cos</span><span class="p">(</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">L1</span> <span class="o">+</span> <span class="n">L2</span><span class="p">))</span>
+<span class="n">heading</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arctan2</span><span class="p">(</span><span class="n">d_lambda</span><span class="p">,</span> <span class="n">d_q</span><span class="p">))</span> <span class="o">%</span> <span class="mf">360.0</span><span class="p">)</span>
+<span class="k">return</span> <span class="n">heading</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">hypot</span><span class="p">(</span><span class="n">d_M</span><span class="p">,</span> <span class="n">k</span> <span class="o">*</span> <span class="n">d_lambda</span><span class="p">))</span>
+</code></pre></div>
+</div>
+</div>
+</div>
+<p><strong>Aiming from the end of the turn.</strong> The leg starts where the turn onto it
+ends, and that point depends on the heading the turn turns to. The builder
+therefore tracks where the truth is, <span class="arithmatex">\((L_b, \lambda_b, h_b)\)</span>, with the
+same forward-Euler step as step 3. It then repeats three steps:</p>
+<ol>
+<li>Turn toward the current heading estimate <span class="arithmatex">\(\psi_j\)</span>.</li>
+<li>Find where the turn ends, by integrating its velocity.</li>
+<li>Take the rhumb-line heading <span class="arithmatex">\(\psi_{j+1}\)</span> and length from there to
+   the waypoint.</li>
+</ol>
+<p>The first estimate is the rhumb line from the start of the turn. It also
+fixes which way the aircraft turns, the shorter way round. After that the
+builder refines the turn's angle, not the heading itself, so the angle can
+go past 180° when it needs to. Choosing the shorter way again on each pass
+would flip a turn of nearly 180° from one side to the other. Moving the
+turn's end by a heading change <span class="arithmatex">\(\delta\psi\)</span> shifts the end point by about
+<span class="arithmatex">\(R\,\delta\psi\)</span> for a turn of radius <span class="arithmatex">\(R\)</span>. Seen from a waypoint <span class="arithmatex">\(s\)</span>
+away, that turns the bearing by at most <span class="arithmatex">\(R\,\delta\psi / s\)</span>. So each
+pass shrinks the heading error by a factor of about <span class="arithmatex">\(R/s\)</span>, which is small
+once the waypoint is a few turn radii away. The builder stops when the
+heading changes by less than <span class="arithmatex">\(10^{-4}\)</span>°, or after 20 passes.</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="7:2"><input checked="checked" id="__tabbed_7_1" name="__tabbed_7" type="radio" /><input id="__tabbed_7_2" name="__tabbed_7" type="radio" /><div class="tabbed-labels"><label for="__tabbed_7_1">Equation</label><label for="__tabbed_7_2">Code</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<div class="arithmatex">\[
+\psi_{j+1} = \psi_\text{rhumb}\bigl(P_\text{exit}(\psi_j) \to P_\text{fix}\bigr),
+\qquad
+\left|\psi_{j+1} - \psi_j\right| \lesssim \frac{R}{s}\left|\psi_j - \psi_{j-1}\right|
+\]</div>
+</div>
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><span class="n">bearing_deg</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_rhumb_line</span><span class="p">(</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">geo</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">geo</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span> <span class="n">wp_lat</span><span class="p">,</span> <span class="n">wp_lon</span><span class="p">,</span>
+    <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">geo</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">+</span> <span class="n">wp_alt_m</span><span class="p">))</span>
+<span class="n">turn_deg</span> <span class="o">=</span> <span class="p">(</span><span class="n">bearing_deg</span> <span class="o">-</span> <span class="n">state</span><span class="p">[</span><span class="s2">"hdg_deg"</span><span class="p">]</span> <span class="o">+</span> <span class="mf">180.0</span><span class="p">)</span> <span class="o">%</span> <span class="mf">360.0</span> <span class="o">-</span> <span class="mf">180.0</span>
+<span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">20</span><span class="p">):</span>
+    <span class="n">pos_t</span><span class="p">,</span> <span class="n">vel_t</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_turn</span><span class="p">(</span>
+        <span class="n">state</span><span class="p">[</span><span class="s2">"pos_last"</span><span class="p">],</span> <span class="n">state</span><span class="p">[</span><span class="s2">"hdg_deg"</span><span class="p">],</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">state</span><span class="p">[</span><span class="s2">"speed"</span><span class="p">],</span> <span class="n">state</span><span class="p">[</span><span class="s2">"alt_ned"</span><span class="p">],</span> <span class="n">R_nav</span><span class="p">,</span> <span class="n">tau_i</span><span class="p">,</span>
+        <span class="n">delta_deg</span><span class="o">=</span><span class="n">turn_deg</span><span class="p">)</span>
+    <span class="n">L_x</span><span class="p">,</span> <span class="n">lambda_x</span><span class="p">,</span> <span class="n">h_x</span> <span class="o">=</span> <span class="n">_advance_geodetic</span><span class="p">(</span><span class="n">geo</span><span class="p">,</span> <span class="n">vel_t</span><span class="p">,</span> <span class="n">tau_i</span><span class="p">)</span>
+    <span class="n">bearing_deg</span><span class="p">,</span> <span class="n">dist_h_m</span> <span class="o">=</span> <span class="n">_rhumb_line</span><span class="p">(</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">L_x</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">lambda_x</span><span class="p">),</span> <span class="n">wp_lat</span><span class="p">,</span> <span class="n">wp_lon</span><span class="p">,</span>
+        <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">h_x</span> <span class="o">+</span> <span class="n">wp_alt_m</span><span class="p">))</span>
+    <span class="n">change</span> <span class="o">=</span> <span class="p">(</span><span class="n">bearing_deg</span> <span class="o">-</span> <span class="n">state</span><span class="p">[</span><span class="s2">"hdg_deg"</span><span class="p">]</span> <span class="o">-</span> <span class="n">turn_deg</span> <span class="o">+</span> <span class="mf">180.0</span><span class="p">)</span> <span class="o">%</span> <span class="mf">360.0</span> <span class="o">-</span> <span class="mf">180.0</span>
+    <span class="n">turn_deg</span> <span class="o">+=</span> <span class="n">change</span>
+    <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">change</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-4</span><span class="p">:</span>
+        <span class="k">break</span>
+</code></pre></div>
+</div>
+</div>
+</div>
+<p>Either way, the leg is flown on the rhumb line from where the turn
+actually ended, so it still ends on the waypoint. Two things can leave a
+small step between the heading the turn ended on and the leg's heading:</p>
+<ul>
+<li>the turn ends on a whole sample, up to one step's worth of turning short
+  (about 0.2° at 0.1 s);</li>
+<li>a waypoint inside about one turn radius has no exactly consistent
+  heading.</li>
+</ul>
+<p>The velocity smoothing turns that step into a short roll.</p>
+<p><strong>What is left.</strong> Two effects keep the truth from passing exactly over the
+waypoint:</p>
+<ul>
+<li><strong>The leg ends on a whole sample</strong>, so it can stop up to one step's
+  distance short of the waypoint, or overshoot it by as much.</li>
+<li><strong>The velocity smoothing rounds each corner.</strong> At the end of a leg the
+  next turn starts, and the smoothing pulls the track a few metres inside
+  that corner.</li>
+</ul>
+<p>On the packaged mission at <span class="arithmatex">\(\tau_i\)</span> = 0.1 s, the truth passes within
+8 m of every waypoint. The rhumb-line formulas match GeographicLib's
+rhumb-line solution to under a millimetre.</p>
 <h3 id="integrating-imu">Integrating <abbr title="Inertial measurement unit: three gyros and three accelerometers on orthogonal axes.">IMU</abbr><a class="headerlink" href="#integrating-imu" title="Permanent link">&para;</a></h3>
 <p>The default outputs describe a vehicle that moves in jumps, one step at a
 time. To test how well the navigator integrates continuous motion, ins_sim
@@ -2417,7 +2612,7 @@ sample, and the outputs are the averages of <span class="arithmatex">\(\wvec{ib}
 <abbr title="Inertial measurement unit: three gyros and three accelerometers on orthogonal axes.">IMU</abbr> reports.</p>
 <p><strong>1. Position</strong>, by the trapezoidal rule, since the velocity changes
 linearly between fine samples:</p>
-<div class="tabbed-set tabbed-alternate" data-tabs="6:2"><input checked="checked" id="__tabbed_6_1" name="__tabbed_6" type="radio" /><input id="__tabbed_6_2" name="__tabbed_6" type="radio" /><div class="tabbed-labels"><label for="__tabbed_6_1">Equation</label><label for="__tabbed_6_2">Code</label></div>
+<div class="tabbed-set tabbed-alternate" data-tabs="8:2"><input checked="checked" id="__tabbed_8_1" name="__tabbed_8" type="radio" /><input id="__tabbed_8_2" name="__tabbed_8" type="radio" /><div class="tabbed-labels"><label for="__tabbed_8_1">Equation</label><label for="__tabbed_8_2">Code</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <div class="arithmatex">\[
@@ -2452,7 +2647,7 @@ the way through it. Averaging that over the step gives the matrix
 <span class="arithmatex">\(\boldsymbol{\Gamma}(-\boldsymbol{\phi}_j)\Cmat{n}{b}(j)\)</span>, with
 <span class="arithmatex">\(\boldsymbol{\Gamma}(\mathbf{x}) = \Ithree + \frac{1 - \cos x}{x^2}\skew{\mathbf{x}} +
 \frac{x - \sin x}{x^3}\skew{\mathbf{x}}^2\)</span> and <span class="arithmatex">\(x = |\mathbf{x}|\)</span>:</p>
-<div class="tabbed-set tabbed-alternate" data-tabs="7:2"><input checked="checked" id="__tabbed_7_1" name="__tabbed_7" type="radio" /><input id="__tabbed_7_2" name="__tabbed_7" type="radio" /><div class="tabbed-labels"><label for="__tabbed_7_1">Equation</label><label for="__tabbed_7_2">Code</label></div>
+<div class="tabbed-set tabbed-alternate" data-tabs="9:2"><input checked="checked" id="__tabbed_9_1" name="__tabbed_9" type="radio" /><input id="__tabbed_9_2" name="__tabbed_9" type="radio" /><div class="tabbed-labels"><label for="__tabbed_9_1">Equation</label><label for="__tabbed_9_2">Code</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <div class="arithmatex">\[
@@ -2533,9 +2728,10 @@ that residual.</p>
   <span class="arithmatex">\(-v_h\dot\psi_{nb}^2\tau_i/2\)</span>. At <span class="arithmatex">\(\tau_i\)</span> = 1 s that is about
   −0.1 m/s² in the loiters, as the example below prints; at 0.1 s it is
   ten times smaller. The navigator undoes it exactly.</li>
-<li><strong>Waypoints are approximate.</strong> Bearings and distances to waypoints use
-  a spherical Earth, and legs are straight lines in the start point's
-  <abbr title="North-East-Down: the local navigation frame (n) used throughout ins_sim.">NED</abbr> axes, so a distant waypoint is reached only approximately.</li>
+<li><strong>Legs are rhumb lines.</strong> A waypoint leg keeps a constant heading
+  from the end of its turn to the fix, so it follows the <abbr title="World Geodetic System 1984: the reference ellipsoid, Earth rotation rate and gravity model used by ins_sim.">WGS-84</abbr> rhumb
+  line, not the shorter great circle. See
+  <a href="#waypoint-legs">Waypoint legs</a>.</li>
 <li><strong>Standard atmosphere.</strong> Mach numbers are converted to speed with the
   <abbr title="International Standard Atmosphere: the reference profile of temperature and pressure with altitude.">ISA</abbr> temperature at the current altitude. The departure altitude, given
   above mean sea level, is used as the ellipsoidal height.</li>
@@ -2591,7 +2787,7 @@ that residual.</p>
 <p>This example builds the packaged mission at <span class="arithmatex">\(\tau_i\)</span> = 1 s, prints the
 ideal accelerometer output in level flight and in the most steeply banked
 turn, and runs the zero-noise round trip:</p>
-<div class="tabbed-set tabbed-alternate" data-tabs="8:2"><input checked="checked" id="__tabbed_8_1" name="__tabbed_8" type="radio" /><input id="__tabbed_8_2" name="__tabbed_8" type="radio" /><div class="tabbed-labels"><label for="__tabbed_8_1">Script</label><label for="__tabbed_8_2">Output</label></div>
+<div class="tabbed-set tabbed-alternate" data-tabs="10:2"><input checked="checked" id="__tabbed_10_1" name="__tabbed_10" type="radio" /><input id="__tabbed_10_2" name="__tabbed_10" type="radio" /><div class="tabbed-labels"><label for="__tabbed_10_1">Script</label><label for="__tabbed_10_2">Output</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <div class="highlight"><pre><span></span><code><span class="sd">"""What a perfect IMU measures along the packaged mission, and the zero-noise round trip."""</span>
@@ -2613,10 +2809,10 @@ turn, and runs the zero-noise round trip:</p>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"t = </span><span class="si">{</span><span class="n">truth</span><span class="o">.</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">2.0f</span><span class="si">}</span><span class="s2"> min, roll </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">rad2deg</span><span class="p">(</span><span class="n">roll</span><span class="p">[</span><span class="n">k</span><span class="p">])</span><span class="si">:</span><span class="s2">4.1f</span><span class="si">}</span><span class="s2">°: "</span>
       <span class="sa">f</span><span class="s2">"f_ib^b = </span><span class="si">{</span><span class="n">truth</span><span class="o">.</span><span class="n">f_ib_b</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.0</span><span class="si">}</span><span class="s2"> m/s²"</span><span class="p">)</span>
 
-<span class="c1"># An hour in, the aircraft is in its most steeply banked turn. The specific</span>
+<span class="c1"># 55 minutes in, the aircraft is in its most steeply banked turn. The specific</span>
 <span class="c1"># force tilts with the aircraft, so it stays on the body z axis and grows</span>
 <span class="c1"># to g / cos(roll).</span>
-<span class="n">k</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span><span class="n">truth</span><span class="o">.</span><span class="n">t</span><span class="p">,</span> <span class="mi">60</span> <span class="o">*</span> <span class="mf">60.0</span><span class="p">))</span>
+<span class="n">k</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span><span class="n">truth</span><span class="o">.</span><span class="n">t</span><span class="p">,</span> <span class="mi">55</span> <span class="o">*</span> <span class="mf">60.0</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"t = </span><span class="si">{</span><span class="n">truth</span><span class="o">.</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60</span><span class="si">:</span><span class="s2">2.0f</span><span class="si">}</span><span class="s2"> min, roll </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">rad2deg</span><span class="p">(</span><span class="n">roll</span><span class="p">[</span><span class="n">k</span><span class="p">])</span><span class="si">:</span><span class="s2">4.1f</span><span class="si">}</span><span class="s2">°: "</span>
       <span class="sa">f</span><span class="s2">"f_ib^b = </span><span class="si">{</span><span class="n">truth</span><span class="o">.</span><span class="n">f_ib_b</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.0</span><span class="si">}</span><span class="s2"> m/s²"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"g / cos(roll) = </span><span class="si">{</span><span class="n">truth</span><span class="o">.</span><span class="n">g</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">roll</span><span class="p">[</span><span class="n">k</span><span class="p">])</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> m/s²"</span><span class="p">)</span>
@@ -2633,7 +2829,7 @@ turn, and runs the zero-noise round trip:</p>
 </div>
 <div class="tabbed-block">
 <div class="highlight"><pre><span></span><code>t = 75 min, roll  0.0°: f_ib^b = [ 0.000 -0.008 -9.782] m/s²
-t = 60 min, roll 30.0°: f_ib^b = [ -0.104   0.012 -11.259] m/s²
+t = 55 min, roll 30.0°: f_ib^b = [ -0.104  -0.007 -11.296] m/s²
 g / cos(roll) = 11.281 m/s²
 Round trip reproduces the truth to within a micrometre: True
 </code></pre></div>
@@ -2652,6 +2848,14 @@ and those are the Coriolis and transport terms of the specific force.</p>
 <p><a href="../../reference/bibliography/#groves2013">Groves (2013)</a>, Chapter 2,
 for specific force and the kinematics of rotating frames, and Chapter 5
 for the navigation equations that the ideal outputs invert.&#160;<a class="footnote-backref" href="#fnref:groves" title="Jump back to footnote 1 in the text">&#8617;</a></p>
+</li>
+<li id="fn:bennett">
+<p><a href="../../reference/bibliography/#bennett1996">Bennett (1996)</a> for
+rhumb lines on the ellipsoid and the isometric latitude.&#160;<a class="footnote-backref" href="#fnref:bennett" title="Jump back to footnote 2 in the text">&#8617;</a></p>
+</li>
+<li id="fn:karney">
+<p><a href="../../reference/bibliography/#karney2011">Karney (2011)</a> for the
+meridian arc as a series in the third flattening.&#160;<a class="footnote-backref" href="#fnref:karney" title="Jump back to footnote 3 in the text">&#8617;</a></p>
 </li>
 </ol>
 </div>
