@@ -74,10 +74,9 @@ For the training flight it prints:
 --8<-- "docs/examples/mission_summary.txt"
 ```
 
-The aircraft passes over every waypoint, to within about the distance it
-flies in one time step: 140 m at 280 kt and the script's 1 s step. The
-altitudes are 30–50 ft high for the same reason. At 0.1 s the track passes
-within 10 m of each waypoint and 20 ft of its altitude.
+On this flight the closest sample is within 3 m of each waypoint at
+the script's 1 s step and within 5 m at 0.1 s. At both step sizes the
+altitude at that sample is within 1 m of the plan.
 
 ## How the simulator flies a plan
 
@@ -91,8 +90,9 @@ motion, rather than one that passes exactly through every point:
   aircraft flies a constant heading from where the turn ended to the
   waypoint: a rhumb line on the WGS-84 ellipsoid. A rhumb line is not the
   shortest route; on long legs it bows away from the great circle, by
-  about 11 km over 1,000 km. The leg ends on a whole time step, so it can
-  stop short of the waypoint or pass it by up to one step's distance.
+  about 11 km over 1,000 km. To cover the distance in whole time steps,
+  the simulator adjusts the speed by less than 0.5% if possible.
+  Otherwise it shortens the distance travelled in the last step.
 - **Climbs and descents on a leg are steady.** A waypoint leg changes
   altitude at a constant angle, set by the leg's length. A short leg with a
   large altitude change therefore makes a steep climb or dive: a 3°
@@ -102,9 +102,10 @@ motion, rather than one that passes exactly through every point:
 - **Transitions are smoothed.** The velocity is smoothed over about two
   seconds, so the bank and pitch change over a few seconds at every phase
   boundary, as in a real aircraft.
-- **Altitudes are close, not exact.** Each change of phase can leave the
-  altitude off by up to one time step's worth of climb: a few tens of feet
-  at a 1 s time step, a few feet at 0.1 s.
+- **Arrival altitude.** When there is room, the aircraft levels off
+  before turning so smoothing leaves it at the requested altitude over
+  the fix. On legs too short for a level approach, it may still be
+  changing altitude there.
 - **What is not modelled.** There is no wind, no angle of attack (the
   pitch equals the flight-path angle) and no sideslip. Heights are
   measured from the WGS-84 ellipsoid, and the departure elevation is used

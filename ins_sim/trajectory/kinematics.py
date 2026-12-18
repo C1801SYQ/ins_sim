@@ -406,8 +406,29 @@ def _ground_roll(hdg_deg, v_final, run_len, dt):
     return pos, vel
 
 
+def _sample_leg(entry, velocity, duration, dt):
+    """Fit a leg to whole intervals without changing its displacement."""
+    if duration == 0.0:
+        return np.array([entry]), np.array([velocity])
+    steps = duration / dt
+    count = max(1, round(steps))
+    if 0.995 < steps / count < 1.005:
+        # Spread the remainder over long legs to keep the speed steady.
+        vel = np.tile(np.asarray(velocity) * (steps / count), (count + 1, 1))
+    else:
+        # Only the last interval is partial. Forward Euler uses the
+        # penultimate velocity for that interval, not the endpoint.
+        count = max(1, int(np.ceil(steps)))
+        vel = np.tile(velocity, (count + 1, 1))
+        vel[-2] *= steps - (count - 1)
+    pos = np.empty_like(vel)
+    pos[0] = entry
+    pos[1:] = pos[0] + np.cumsum(vel[:-1] * dt, axis=0)
+    return pos, vel
+
+
 def _climb(entry, hdg_deg, speed, alt_ned_start, alt_ned_end, pitch_deg=10.0, dt=0.1):
-    """Generates a constant-pitch, constant-speed climb (or descent) segment.
+    """Generates a constant-pitch climb or descent with a fitted final step.
 
     The segment climbs or descends toward alt_ned_end, whichever way it
     lies, at a flight-path angle of |pitch_deg|.
@@ -434,18 +455,12 @@ def _climb(entry, hdg_deg, speed, alt_ned_start, alt_ned_end, pitch_deg=10.0, dt
     # Down < 0 while climbing, > 0 while descending
     v_d   = np.sign(alt_ned_end - alt_ned_start) * speed * np.sin(gamma)
     dur   = abs(alt_ned_end - alt_ned_start) / (speed * np.sin(gamma))
-    N     = max(2, int(dur / dt) + 1)
-    t_    = np.arange(N) * dt
-    pos   = np.zeros((N, 3))
-    pos[:, 0] = entry[0] + v_h * np.cos(hdg) * t_
-    pos[:, 1] = entry[1] + v_h * np.sin(hdg) * t_
-    pos[:, 2] = alt_ned_start + v_d * t_
-    vel   = np.tile([v_h * np.cos(hdg), v_h * np.sin(hdg), v_d], (N, 1))
-    return pos, vel
+    start = [entry[0], entry[1], alt_ned_start]
+    return _sample_leg(start, [v_h * np.cos(hdg), v_h * np.sin(hdg), v_d], dur, dt)
 
 
 def _straight(entry, hdg_deg, dist_m, speed, dt):
-    """Generates a straight, level, constant-speed segment.
+    """Generates a straight, level segment with a fitted final step.
 
     Args:
         entry: Entry NED position, shape (3,) [m].
@@ -459,14 +474,44 @@ def _straight(entry, hdg_deg, dist_m, speed, dt):
             and velocity arrays, each shape (N, 3).
     """
     hdg = np.deg2rad(hdg_deg)
-    N   = max(2, int(dist_m / (speed * dt)) + 1)
-    t_  = np.arange(N) * dt
-    pos = np.zeros((N, 3))
-    pos[:, 0] = entry[0] + speed * np.cos(hdg) * t_
-    pos[:, 1] = entry[1] + speed * np.sin(hdg) * t_
-    pos[:, 2] = entry[2]
-    vel = np.tile([speed * np.cos(hdg), speed * np.sin(hdg), 0.0], (N, 1))
-    return pos, vel
+    velocity = [speed * np.cos(hdg), speed * np.sin(hdg), 0.0]
+    return _sample_leg(entry, velocity, dist_m / speed, dt)
+
+
+def _level_off(pos, vel, dt, sigma, speed):
+    """Leave room to level off before smoothing rounds the turn."""
+    radius = min(4 * sigma, (len(vel) - 1) // 2)
+    stop = len(vel) - 1 - radius
+    if radius == 0:
+        return pos, vel
+
+    height = pos[-1, 2] - pos[0, 2]
+    down = height / (stop * dt)
+    horizontal = np.linalg.norm(vel[0, :2])
+    last = np.linalg.norm(vel[-2, :2])
+    if min(horizontal, last) > 0.995 * speed and np.hypot(horizontal, down) < 1.005 * speed:
+        # Shallow enough to keep the horizontal track and the sample count.
+        vel[:stop, 2] = down
+        vel[stop:, 2] = 0.0
+        pos[1:, 2] = pos[0, 2] + np.cumsum(vel[:-1, 2] * dt)
+        return pos, vel
+
+    # Steeper legs and trimmed last intervals cannot keep the same
+    # horizontal speeds without slowing down too much after levelling.
+    # Fit the climb to the point one kernel radius before the fix, trimming
+    # its last interval if necessary. Fly the level part at nominal speed.
+    track = pos[-1, :2] - pos[0, :2]
+    distance = np.linalg.norm(track)
+    available = distance - radius * dt * speed
+    if available <= 0:
+        return pos, vel
+    direction = track / distance
+    delta = np.append(direction * available, height)
+    duration = np.linalg.norm(delta) / speed
+    climb_pos, climb_vel = _sample_leg(pos[0], delta / duration, duration, dt)
+    level_pos, level_vel = _sample_leg(
+        climb_pos[-1], np.append(direction * speed, 0.0), radius * dt, dt)
+    return np.vstack([climb_pos[:-1], level_pos]), np.vstack([climb_vel[:-1], level_vel])
 
 
 def _turn(entry, hdg_start_deg, hdg_end_deg, speed, alt_ned, R_turn, dt,
@@ -859,7 +904,11 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
     segs_pos = []
     segs_vel = []
 
-    for phase in phases:
+    _att_sigma = max(1, int(2.0 / tau_i))
+    kernel_radius = 4 * _att_sigma
+    short_approaches = []
+    intervals = 0
+    for i, phase in enumerate(phases):
         ptype = phase["type"]
 
         if ptype == "ground_roll":
@@ -878,6 +927,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
                 float(phase["duration_s"]), tau_i)
             state["hdg_deg"] = float(phase["heading_deg"])
             state["speed"]   = v_end_val
+            state["alt_ned"] = pos[-1, 2]
 
         elif ptype == "climb":
             ALT_CRUISE     = float(phase["to_altitude_ft"]) * FT
@@ -885,7 +935,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             climb_speed    = float(phase["speed_kt"]) * KT
             pos, vel = _climb(
                 state["pos_last"], state["hdg_deg"], climb_speed,
-                state["pos_last"][2], ALT_NED_CRUISE,
+                state["alt_ned"], ALT_NED_CRUISE,
                 pitch_deg=float(phase["pitch_deg"]), dt=tau_i)
             state["speed"]   = climb_speed
             state["alt_ned"] = ALT_NED_CRUISE
@@ -939,14 +989,48 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
 
             # Fly to waypoint (with altitude change if needed)
             alt_diff = wp_alt_ned - state["alt_ned"]
-            if abs(alt_diff) > 1.0:
-                implied_pitch = float(np.degrees(np.arctan2(-alt_diff, max(dist_h_m, 1.0))))
+            # A short turn may not separate the preceding fix from a change
+            # of pitch or speed. Complete the level departure at the previous
+            # speed before fitting the rest of this leg.
+            departure = kernel_radius
+            if i and phases[i - 1]["type"] == "waypoint" and (
+                    alt_diff != 0.0 or wp_speed != state["speed"]):
+                missing = max(0, kernel_radius - (len(vel_t) - 1))
+                step = state["speed"] * tau_i
+                # Reserve at least half of a short leg for the new profile.
+                lead_steps = min(missing, int(dist_h_m / step) // 2)
+                if lead_steps > 0:
+                    lead = lead_steps * step
+                    pos_d, vel_d = _straight(
+                        pos_t[-1], exit_hdg, lead, state["speed"], tau_i)
+                    pos_t = np.vstack([pos_t, pos_d[1:]])
+                    vel_t = np.vstack([vel_t[:-1], vel_d])
+                    dist_h_m -= lead
+                if lead_steps < missing:
+                    departure = lead_steps
+            if alt_diff != 0.0:
+                implied_pitch = float(np.degrees(np.arctan2(-alt_diff, dist_h_m)))
                 pos_s, vel_s = _climb(
                     pos_t[-1], exit_hdg, wp_speed,
                     state["alt_ned"], wp_alt_ned,
                     pitch_deg=implied_pitch, dt=tau_i)
+                if phase.get("loiter") is not None or i + 1 < len(phases):
+                    pos_s, vel_s = _level_off(pos_s, vel_s, tau_i, _att_sigma, wp_speed)
             else:
                 pos_s, vel_s = _straight(pos_t[-1], exit_hdg, dist_h_m, wp_speed, tau_i)
+
+            # Keep smoothing from carrying a climb across either fix.
+            arrival = kernel_radius
+            if phase.get("loiter") is not None or i + 1 < len(phases):
+                vertical = np.flatnonzero(vel_s[:-1, 2])
+                if vertical.size:
+                    arrival = len(vel_s) - 2 - vertical[-1]
+            radius = min(departure, arrival)
+            if radius < kernel_radius and len(vel_s) > 1:
+                start = intervals + len(vel_t) - 1
+                end = start + len(vel_s) - 1
+                cruise = vel_t[-1] if departure < kernel_radius else vel_s[-2]
+                short_approaches.append((start, end, min(radius, start), cruise.copy()))
 
             ALT_CRUISE     = wp_alt_m
             state["speed"]   = wp_speed
@@ -954,7 +1038,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
 
             # Concatenate turn + transit into one block
             sub_pos = np.vstack([pos_t, pos_s[1:]])
-            sub_vel = np.vstack([vel_t, vel_s[1:]])
+            sub_vel = np.vstack([vel_t[:-1], vel_s])
 
             # Optional loiter on arrival
             loiter_cfg = phase.get("loiter")
@@ -968,7 +1052,7 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
                     state["alt_ned"], int(loiter_cfg["n_turns"]),
                     R_loit, direction=loiter_cfg.get("direction", "right"), dt=tau_i)
                 sub_pos = np.vstack([sub_pos, pos_l[1:]])
-                sub_vel = np.vstack([sub_vel, vel_l[1:]])
+                sub_vel = np.vstack([sub_vel[:-1], vel_l])
 
             pos = sub_pos
             vel = sub_vel
@@ -994,7 +1078,11 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
             segs_vel.append(vel)
         else:
             segs_pos.append(pos[1:])
-            segs_vel.append(vel[1:])
+            # Each velocity drives the interval starting at that sample,
+            # as in _advance_geodetic. Keep the incoming phase's first one.
+            segs_vel[-1] = segs_vel[-1][:-1]
+            segs_vel.append(vel)
+        intervals += len(vel) - 1
         state["pos_last"] = pos[-1]
         geo = _advance_geodetic(geo, vel, tau_i)
 
@@ -1008,8 +1096,26 @@ def build_trajectory(yaml_path: str, tau_i: float | None = None,
     # Smooth velocity to eliminate C1 kinks at phase boundaries.
     # Sigma ~2 s → roll/pitch transitions over 4–6 s, matching transport-category dynamics.
     # --8<-- [start:velocity_smoothing]
-    _att_sigma = max(1, int(2.0 / tau_i))
-    all_vel = gaussian_filter1d(all_vel, sigma=_att_sigma, axis=0)
+    fitted_end = phases[-1]["type"] in ("waypoint", "climb") and phases[-1].get("loiter") is None
+    # Reflect at the last interval, excluding the unused endpoint velocity.
+    samples = all_vel[:-1] if fitted_end else all_vel
+    corrections = []
+    for start, end, radius, cruise in short_approaches:
+        approach = samples[start:end]
+        cruise[2] = 0.0
+        delta = approach - cruise
+        approach[:] = cruise
+        # Four sigma must fit in the level part before the fix. Use the
+        # same filter on all axes so the velocity components stay paired.
+        if radius:
+            delta = np.pad(delta, ((radius, 0), (0, 0)))
+            delta = gaussian_filter1d(delta, sigma=radius / 4, axis=0)
+        corrections.append((start - radius, end, delta))
+    samples[:] = gaussian_filter1d(samples, sigma=_att_sigma, axis=0)
+    for start, end, delta in corrections:
+        samples[start:end] += delta
+    if fitted_end:
+        all_vel[-1] = all_vel[-2]
     # --8<-- [end:velocity_smoothing]
 
     g_ref = normal_gravity(np.deg2rad(lat0_deg), alt0_msl)

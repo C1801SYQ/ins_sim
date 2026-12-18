@@ -366,17 +366,34 @@ small step between the heading the turn ended on and the leg's heading:
 
 The velocity smoothing turns that step into a short roll.
 
-**What is left.** Two effects keep the truth from passing exactly over the
-waypoint:
+**Fitting a leg to the time grid.** Straights, climbs and descents use
+the nearest whole number of intervals when the required speed adjustment
+is below 0.5%. Otherwise only the last interval covers a shorter distance.
+Forward Euler uses the velocity at the start of each interval, so the
+shared sample at a phase boundary carries the new phase's velocity.
 
-- **The leg ends on a whole sample**, so it can stop up to one step's
-  distance short of the waypoint, or overshoot it by as much.
-- **The velocity smoothing rounds each corner.** At the end of a leg the
-  next turn starts, and the smoothing pulls the track a few metres inside
-  that corner.
+Velocity smoothing still pulls the track a few metres inside a turn. To
+avoid rounding off the arrival altitude, a waypoint leg can level off one
+Gaussian kernel radius before the turn. On shallow legs the builder
+keeps the horizontal velocities and spreads the height change over the
+preceding intervals. If that would change speed by 0.5% or more, it
+fits the climb or descent to the start of the level approach and flies
+the approach at the requested speed. The level approach takes at most
+half the original intervals on short legs. When a turn is too brief
+to separate two fixes from a speed or pitch change, the aircraft can
+continue level at its previous speed before starting the new profile.
+
+On closely spaced fixes, the usual smoothing window can still spread
+part of a climb or descent across either fix. The builder separates the velocity
+into level flight and the change due to the climb or descent. It smooths
+that change on all three axes with a kernel whose radius fits the
+available level intervals on approach and departure, then adds it back
+to the smoothed level flight. This preserves
+the displacement while keeping the usual smoothing window for turns.
+With no level interval the change is applied without smoothing.
 
 On the packaged mission at \(\tau_i\) = 0.1 s, the truth passes within
-8 m of every waypoint. The rhumb-line formulas match GeographicLib's
+6 m of every waypoint. The rhumb-line formulas match GeographicLib's
 rhumb-line solution to under a millimetre.
 
 ### Integrating IMU { #integrating-imu }

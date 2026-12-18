@@ -454,9 +454,9 @@ integrating IMU's outputs:
     --8<-- "docs/examples/precision_mechanization.txt"
     ```
 
-Each mechanization is exact on the outputs it was built for and about
-19 km off on the other's. On the integrating IMU the precision update is
-100 times closer; the 184 m it keeps comes from the roll into each turn,
+The basic update reproduces the sampled truth. On the integrating IMU
+the precision update reduces the largest error from 18.5 km to 190 m.
+The remaining error comes from the roll into each turn,
 which at 6 °/s is fast for a 1 s step. At the app's 0.1 s it is about 2 m.
 
 ## References

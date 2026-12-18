@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,7 +9,8 @@ from scipy.spatial.transform import Rotation as Rot
 from ins_sim.trajectory.spline import NEDSplinePath
 from ins_sim.trajectory.kinematics import (
     TruthTrajectory, build_trajectory,
-    _ground_roll, _meridian_arc, _rhumb_line, _advance_geodetic,
+    _ground_roll, _climb, _straight, _level_off,
+    _meridian_arc, _rhumb_line, _advance_geodetic,
 )
 
 FIXTURE_YAML = os.path.join(os.path.dirname(__file__), "..", "fixtures", "tiny_phases.yaml")
@@ -286,21 +288,120 @@ def test_flying_the_rhumb_line_ends_on_the_fix(end):
     assert np.degrees(lam) == pytest.approx(end[1], abs=1e-6)
 
 
-def test_packaged_mission_reaches_its_waypoints():
+@pytest.mark.parametrize("distance", [2.5, 45.0, 2004.0])
+def test_straight_ends_on_the_fix_between_samples(distance):
+    pos, vel = _straight(np.zeros(3), 90.0, distance, 10.0, 1.0)
+    assert pos[-1, 1] == pytest.approx(distance)
+    np.testing.assert_allclose(np.diff(pos, axis=0), vel[:-1], atol=1e-10)
+    if distance == 45.0:
+        np.testing.assert_allclose(vel[:-1, 1], [10.0, 10.0, 10.0, 10.0, 5.0])
+    if distance > 2000.0:
+        assert np.all(np.abs(vel[:, 1] / 10.0 - 1.0) < 0.005)
+
+
+def test_repeating_a_climb_target_preserves_time_and_velocity(tmp_path):
+    single = build_trajectory(_mission(tmp_path, ROLL_AND_TAKEOFF), tau_i=0.1).truth
+    repeated = ROLL_AND_TAKEOFF + [ROLL_AND_TAKEOFF[-1]]
+    twice = build_trajectory(_mission(tmp_path, repeated), tau_i=0.1).truth
+    np.testing.assert_array_equal(twice.t, single.t)
+    np.testing.assert_array_equal(twice.v_eb_n, single.v_eb_n)
+
+
+def test_climb_already_at_target_inserts_no_interval():
+    pos, vel = _climb(np.zeros(3), 0.0, 10.0, 0.0, 0.0)
+    assert len(pos) == len(vel) == 1
+    np.testing.assert_array_equal(pos[0], np.zeros(3))
+
+
+@pytest.mark.parametrize("down", [-22.5, 22.5])
+def test_climb_and_descent_end_at_the_requested_height(down):
+    pos, vel = _climb(np.zeros(3), 0.0, 10.0, 0.0, down, pitch_deg=30.0, dt=1.0)
+    assert pos[-1, 2] == pytest.approx(down)
+    assert pos[-1, 0] == pytest.approx(abs(down) * np.sqrt(3))
+    np.testing.assert_allclose(np.diff(pos, axis=0), vel[:-1], atol=1e-10)
+
+
+@pytest.mark.parametrize("height", [-100.0, 100.0])
+def test_steep_leg_levels_off_without_losing_distance(height):
+    pos, vel = _climb(np.zeros(3), 0.0, 10.0, 0.0, height, pitch_deg=30.0, dt=1.0)
+    target = pos[-1].copy()
+    pos, vel = _level_off(pos, vel, dt=1.0, sigma=2, speed=10.0)
+    np.testing.assert_allclose(pos[-1], target, atol=1e-10)
+    np.testing.assert_allclose(np.diff(pos, axis=0), vel[:-1], atol=1e-10)
+    np.testing.assert_allclose(vel[-9:, 2], 0.0)
+    np.testing.assert_allclose(np.linalg.norm(vel[-9:], axis=1), 10.0)
+
+
+@pytest.mark.parametrize("height", [0.5, 1.0])
+def test_level_off_keeps_short_legs_unchanged(height):
+    pos, vel = _climb(np.zeros(3), 0.0, 10.0, 0.0, -height, pitch_deg=30.0, dt=1.0)
+    before = vel.copy()
+    pos, vel = _level_off(pos, vel, dt=1.0, sigma=2, speed=10.0)
+    np.testing.assert_array_equal(vel, before)
+
+
+@pytest.mark.parametrize("tau_i", [0.1, 1.0])
+@pytest.mark.parametrize("mission", [
+    "packaged", "training", "tiny", "ascent", "descent", "aligned", "speed_change",
+    "short", "short_climb", "short_descent", "short_turn", "short_pair",
+])
+def test_mission_reaches_its_waypoints(tau_i, mission, tmp_path):
     # Legs are aimed from the turn exit along the rhumb line, so the truth
     # passes close to every fix; it missed them by kilometres when legs
     # were measured from the turn start on a flat Earth.
     from ins_sim.config import default_trajectory_path
     from ins_sim.core.earth_model import wgs84_radii
-    path = default_trajectory_path()
-    truth = build_trajectory(str(path), tau_i=0.1).truth
+    path = {
+        "packaged": default_trajectory_path(),
+        "training": Path(__file__).resolve().parents[2] / "docs/examples/missions/training_flight.yaml",
+        "tiny": Path(FIXTURE_YAML),  # directly from takeoff to a short leg
+    }.get(mission)
+    if path is None:
+        # A turn or a change of speed or pitch can round off the first fix.
+        cfg = yaml.safe_load(Path(FIXTURE_YAML).read_text(encoding="utf-8"))
+        first = cfg["phases"][-1]
+        first["alt_ft"] = 100.0 if mission == "descent" else 1500.0
+        if mission in ("aligned", "speed_change"):
+            first["lat_deg"] = cfg["departure"]["lat_deg"]
+        second = dict(first, lon_deg=-67.0)
+        if mission == "aligned":
+            second["alt_ft"] = 3000.0
+        elif mission == "speed_change":
+            second["speed_kt"] = 200.0
+        elif mission.startswith("short"):
+            cfg["departure"].update(lat_deg=0.0, lon_deg=0.0, alt_ft=0.0)
+            first.update(lat_deg=0.0, lon_deg=0.008, alt_ft=100.0)
+            second = dict(first, lon_deg=0.05)
+            if mission != "short":
+                # Accelerate from 120 kt after takeoff before a short climb or descent.
+                if mission == "short_descent":
+                    cfg["departure"]["alt_ft"] = 400.0
+                first.update(alt_ft=200.0, speed_kt=150.0)
+                second.update(alt_ft=0.0 if mission == "short_descent" else 500.0, speed_kt=150.0)
+                if mission == "short_turn":
+                    second["lat_deg"] = 0.05
+                if mission == "short_pair":
+                    second["lon_deg"] = 0.013
+        cfg["phases"].append(second)
+        path = tmp_path / "two_fixes.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+    truth = build_trajectory(str(path), tau_i=tau_i).truth
     phases = yaml.safe_load(path.read_text(encoding="utf-8"))["phases"]
+    if mission == "short_turn":
+        assert np.degrees(np.abs(truth.euler_nb[:, 0])).max() < 25.5
+    if mission.startswith("short_"):
+        assert np.linalg.norm(truth.v_eb_n, axis=1).max() < 1.005 * 150 * 1852 / 3600
     for wp in (p for p in phases if p["type"] == "waypoint"):
         L, lam = np.radians(wp["lat_deg"]), np.radians(wp["lon_deg"])
         R_N, R_E = wgs84_radii(L)
         north = (truth.L_b - L) * (R_N + truth.h_b)
         east = (truth.lambda_b - lam) * (R_E + truth.h_b) * np.cos(L)
-        assert np.hypot(north, east).min() < 100.0, wp
+        distance = np.hypot(north, east)
+        closest = np.argmin(distance)
+        if mission == "tiny":
+            assert distance[-1] < 1.0
+        assert distance[closest] < 10.0, wp
+        assert abs(truth.h_b[closest] - wp["alt_ft"] * FT) < 1.0, wp
 
 
 @pytest.mark.parametrize("back_lat", [18.0, 17.973, 18.027])
